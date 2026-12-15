@@ -76,9 +76,10 @@ test('highlight dimensions round trip and have defaults for old projects', () =>
       headingColor:'#ffffff', customTextColor:'#eeeeee', bodyBackground:'dark',
       align:'left', weight:'400', vAlign:'center', textMode:'auto', bodyFont:'chill', archiveNum:''}
   };
-  assert.equal(core.validateBody(base).state.highlightPadding, '0.12');
-  assert.equal(core.validateBody(base).state.highlightThickness, '86');
+  assert.equal(core.validateBody(base).state.highlightPadding, '0.22');
+  assert.equal(core.validateBody(base).state.highlightThickness, '96');
   const state = core.validateBody({...base, state:{...base.state, highlightPadding:'0.3', highlightThickness:'40'}}).state;
   assert.equal(state.highlightPadding,'0.3');
   assert.equal(state.highlightThickness,'40');
+  assert.equal(core.validateBody({...base, state:{...base.state, highlightThickness:'100'}}).state.highlightThickness, '100');
 });

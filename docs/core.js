@@ -13,7 +13,7 @@
     assert(typeof state.text==='string'&&state.text.length<=300000,'正文超过 30 万字符或格式不正确');
     const ranges={fs:[28,80],lh:[1.2,2.6],ls:[-2,12],pg:[10,110]};
     for(const [key,[min,max]] of Object.entries(ranges)){const n=Number(state[key]);assert(Number.isFinite(n)&&n>=min&&n<=max,'正文参数不正确：'+key);state[key]=String(n);}
-    for (const [key,min,max,fallback] of [['highlightPadding',0,0.8,0.12], ['highlightThickness',20,94,86]]) {
+    for (const [key,min,max,fallback] of [['highlightPadding',0,0.8,0.22], ['highlightThickness',20,100,96]]) {
       const n = Number(state[key] ?? fallback);
       assert(Number.isFinite(n) && n >= min && n <= max, '荧光笔参数不正确：' + key);
       state[key] = String(n);
