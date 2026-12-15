@@ -274,8 +274,10 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    overflow-wrap: anywhere;
     display: flex; flex-direction: column; justify-content: center;
   }
+  .poster-page .body > * { flex-shrink: 0; }
   .poster-page.continued .body { justify-content: flex-start; }
   .poster-page.valign-center .body { justify-content: center; }
   .poster-page.valign-start .body { justify-content: flex-start; }
@@ -391,17 +393,17 @@
   }
   .poster-page .body .zhen-highlight {
     color: #181818;
-    font-weight: 400;
     letter-spacing: 0.01em;
+    -webkit-text-stroke: var(--highlight-outline-width, 0) #f2efe8;
+    paint-order: stroke fill;
     background: linear-gradient(
       180deg,
-      transparent 10%,
-      rgba(194, 186, 152, 0.94) 10%,
-      rgba(194, 186, 152, 0.94) 96%,
-      transparent 96%
+      transparent calc(50% - var(--highlight-thickness) / 2),
+      var(--highlight-color) calc(50% - var(--highlight-thickness) / 2),
+      var(--highlight-color) calc(50% + var(--highlight-thickness) / 2),
+      transparent calc(50% + var(--highlight-thickness) / 2)
     );
-    padding: 0 0.12em;
-    margin: 0 -0.04em;
+    padding: 0 var(--highlight-padding);
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
   }
@@ -427,6 +429,10 @@
     line-height: 1.35;
     letter-spacing: 0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  .poster-page .body .md-code-block {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .poster-page .body pre code {
     display: block;
@@ -747,6 +753,8 @@
 把想法写下来，然后让它发生。</textarea>
       <label class="file-btn" for="articleImageFile">上传正文图片并插入到光标处</label>
       <input type="file" id="articleImageFile" accept="image/png,image/jpeg,image/webp" />
+      <p class="hint" id="articleImageStatus" role="status" hidden></p>
+      <p class="hint" id="articleImageRecovery" role="status" hidden></p>
       <p class="hint">单次 Enter 保留换行，空行分段。荧光笔使用 <code>==文字==</code>；下划线兼容 <code>__文字__</code>、<code>&lt;u&gt;文字&lt;/u&gt;</code> 和 <code>++文字++</code>；图片块形如 <code>![图片脚注](img-1)</code>。</p>
     </div>
 
@@ -923,6 +931,11 @@
       </div>
     </div>
 
+    <div class="group">
+      <span class="label">荧光笔</span>
+      <div class="row"><label for="highlightPadding">左右留白</label><input type="range" id="highlightPadding" min="0" max="0.8" step="0.01" value="0.22"><output id="highlightPaddingValue" for="highlightPadding">0.22 em</output></div>
+      <div class="row"><label for="highlightThickness">色带厚度</label><input type="range" id="highlightThickness" min="20" max="100" step="1" value="96"><output id="highlightThicknessValue" for="highlightThickness">96%</output></div>
+    </div>
     <div class="group" id="pageLayoutPanel">
       <span class="label">页边距与分页</span>
       <p class="hint">宽 1080 px，页高跟随整组比例。底部至少保留 160 px，避免与标识重叠。</p>
@@ -980,7 +993,7 @@
 </div>
 
 <script src="./assets/footer-brand.js?v=20260923-layout-1"></script>
-<script src="./assets/editor-workspace.js?v=20260910-1"></script>
+<script src="./assets/editor-workspace.js?v=20261215-stability-1"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const poster = $('poster');
@@ -1071,6 +1084,8 @@
     sans: '"PingFang SC", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, sans-serif',
     serif: '"Songti SC", "STSong", "Noto Serif SC", "Times New Roman", Times, serif',
   };
+  const unavailableArticleImages = new Set();
+  let articleMediaRevision = 0;
   function coverBackgroundColor() {
     return FIXED_PARADAILY_BACKGROUND;
   }
@@ -1173,6 +1188,8 @@
     const bodyLogoTone = luminance(main) > 0.5 ? 'white' : 'black';
     poster.style.color = main;
     poster.style.setProperty('--heading-color', $('headingColor').value);
+    const needsOutline = bodyBackground === 'dark' && Number($('highlightThickness').value) < 80;
+    poster.style.setProperty('--highlight-outline-width', needsOutline ? '0.07em' : '0px');
     poster.querySelectorAll('.poster-page').forEach(page => {
       const isCover = page.classList.contains('cover-page');
       const pageLogoTone = isCover ? 'white' : bodyLogoTone;
@@ -1431,7 +1448,6 @@
   }
   function makeParagraph(text) {
     const p = document.createElement('p');
-    p.dataset.source = text;
     appendInlineMarkdown(p, text);
     return p;
   }
@@ -1480,8 +1496,8 @@
     return table;
   }
   function isAsciiDiagramLine(line) {
-    return /[│└┘┌┐├┤┬┴┼─━▶→←●○◆■□▲△]/.test(line) ||
-      (/^\s{2,}\S/.test(line) && /[|/\\_.-]{2,}|[●○]/.test(line));
+    const box = /^[│└┘┌┐├┤┬┴┼─━].*[│└┘┌┐├┤┬┴┼─━]/u.test(line.trim());
+    return box || /^\s{2,}[|/\\_+.-]{2,}/.test(line);
   }
   function parseListItem(line) {
     const match = line.replace(/\t/g, '    ').match(/^(\s*)([-*+]|\d+[.)])\s+(.+)$/);
@@ -1524,7 +1540,7 @@
     const plate = document.createElement('div');
     plate.className = 'image-plate';
     const dataUrl = articleImages[imageId];
-    if (dataUrl) {
+    if (dataUrl && !unavailableArticleImages.has(imageId)) {
       const img = document.createElement('img');
       img.src = dataUrl;
       img.alt = caption || '';
@@ -1543,7 +1559,7 @@
     return figure;
   }
   function appendInlineMarkdown(target, text) {
-    const tokens = /(<u(?:\s[^>]*)?>[^<\n]+<\/u>|<ins(?:\s[^>]*)?>[^<\n]+<\/ins>|==[^=\n]+==|\+\+[^+\n]+\+\+|\^\^[^^\n]+\^\^|\*\*[^*]+\*\*|__[^_\n]+__|_[^_\n]+_|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^\s)]+\))/gi;
+    const tokens = /(<u(?:\s[^>]*)?>[^<\n]+<\/u>|<ins(?:\s[^>]*)?>[^<\n]+<\/ins>|==[\s\S]+?==|\+\+[^+\n]+\+\+|\^\^[^^\n]+\^\^|\*\*[^*]+\*\*|__[^_\n]+__|_[^_\n]+_|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^\s)]+\))/gi;
     let cursor = 0;
     for (const match of text.matchAll(tokens)) {
       target.append(document.createTextNode(text.slice(cursor, match.index)));
@@ -1551,15 +1567,15 @@
       let el;
       if (/^<(u|ins)(?:\s[^>]*)?>/i.test(token)) {
         el = document.createElement('u');
-        el.textContent = token.replace(/^<(?:u|ins)(?:\s[^>]*)?>/i, '').replace(/<\/(?:u|ins)>$/i, '');
+        appendInlineMarkdown(el, token.replace(/^<(?:u|ins)(?:\s[^>]*)?>/i, '').replace(/<\/(?:u|ins)>$/i, ''));
       }
-      else if (token.startsWith('==')) { el = document.createElement('mark'); el.className = 'zhen-highlight'; el.textContent = token.slice(2, -2); }
-      else if (token.startsWith('++')) { el = document.createElement('u'); el.textContent = token.slice(2, -2); }
-      else if (token.startsWith('^^')) { el = document.createElement('span'); el.className = 'small-muted'; el.textContent = token.slice(2, -2); }
-      else if (token.startsWith('**')) { el = document.createElement('strong'); el.textContent = token.slice(2, -2); }
-      else if (token.startsWith('__')) { el = document.createElement('u'); el.textContent = token.slice(2, -2); }
-      else if (token.startsWith('_')) { el = document.createElement('u'); el.textContent = token.slice(1, -1); }
-      else if (token.startsWith('*')) { el = document.createElement('em'); el.textContent = token.slice(1, -1); }
+      else if (token.startsWith('==')) { el = document.createElement('mark'); el.className = 'zhen-highlight'; appendInlineMarkdown(el, token.slice(2, -2)); }
+      else if (token.startsWith('++')) { el = document.createElement('u'); appendInlineMarkdown(el, token.slice(2, -2)); }
+      else if (token.startsWith('^^')) { el = document.createElement('span'); el.className = 'small-muted'; appendInlineMarkdown(el, token.slice(2, -2)); }
+      else if (token.startsWith('**')) { el = document.createElement('strong'); appendInlineMarkdown(el, token.slice(2, -2)); }
+      else if (token.startsWith('__')) { el = document.createElement('u'); appendInlineMarkdown(el, token.slice(2, -2)); }
+      else if (token.startsWith('_')) { el = document.createElement('u'); appendInlineMarkdown(el, token.slice(1, -1)); }
+      else if (token.startsWith('*')) { el = document.createElement('em'); appendInlineMarkdown(el, token.slice(1, -1)); }
       else if (token.startsWith('`')) { el = document.createElement('code'); el.textContent = token.slice(1, -1); }
       else {
         const link = token.match(/^\[([^\]]+)\]\(([^\s)]+)\)$/);
@@ -1570,19 +1586,22 @@
     }
     target.append(document.createTextNode(text.slice(cursor)));
   }
+  // Older uploads used the filename verbatim inside the caption.
+  const matchImageLine = line => line.match(/^!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)$/) ||
+    line.match(/^!\[(.*)\]\((img-\d+)\)$/);
   function markdownBlocks(markdown) {
+    const {isPageBreak, fenceStart, fenceEnd} = window.EditorWorkspace;
     const lines = markdown.replace(/\r/g, '').split('\n');
     const blocks = [];
     for (let i = 0; i < lines.length;) {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
-      if (line.trim() === '<!-- pagebreak -->') { const marker = document.createElement('div'); marker.dataset.pageBreak = 'true'; blocks.push(marker); i++; continue; }
-      const fence = line.match(/^(```+|~~~+)\s*([\w-]+)?\s*$/);
+      if (isPageBreak(line)) { const marker = document.createElement('div'); marker.dataset.pageBreak = 'true'; blocks.push(marker); i++; continue; }
+      const fence = fenceStart(line);
       if (fence) {
-        const marker = fence[1];
         const codeLines = [];
         i++;
-        while (i < lines.length && !lines[i].startsWith(marker)) {
+        while (i < lines.length && !fenceEnd(lines[i], fence)) {
           codeLines.push(lines[i]);
           i++;
         }
@@ -1593,7 +1612,7 @@
       if (isTableStart(lines, i)) {
         const tableLines = [lines[i], lines[i + 1]];
         i += 2;
-        while (i < lines.length && lines[i].trim() && /\|/.test(lines[i])) {
+        while (i < lines.length && !isPageBreak(lines[i]) && lines[i].trim() && /\|/.test(lines[i])) {
           tableLines.push(lines[i]);
           i++;
         }
@@ -1609,9 +1628,9 @@
         blocks.push(makePreBlock(diagramLines.join('\n'), 'md-ascii-block'));
         continue;
       }
-      const image = line.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+      const image = matchImageLine(line);
       if (image) {
-        blocks.push(makeImageFigure(image[2], image[1].trim()));
+        blocks.push(makeImageFigure(image[2], image[1].trim().replace(/\\([\\[\]])/g, '$1')));
         i++;
         continue;
       }
@@ -1639,12 +1658,15 @@
         while (i < lines.length && /^>\s?/.test(lines[i])) { quoteLines.push(lines[i].replace(/^>\s?/, '')); i++; }
         appendInlineMarkdown(quote, quoteLines.join('\n')); blocks.push(quote); continue;
       }
-      const paragraph = [];
+      // An invalid block opener is ordinary text and still consumes its line.
+      const paragraph = [lines[i++]];
       while (
         i < lines.length &&
         lines[i].trim() &&
-        lines[i].trim() !== '<!-- pagebreak -->' &&
-        !/^(#{1,3})\s+|^>\s?|^!\[[^\]]*\]\([^)]+\)$|^(```+|~~~+)/.test(lines[i]) &&
+        !isPageBreak(lines[i]) &&
+        !/^(?:#{1,3}\s+.+|>)/.test(lines[i]) &&
+        !matchImageLine(lines[i]) &&
+        !fenceStart(lines[i]) &&
         !isHorizontalRule(lines[i]) &&
         !isListItemLine(lines[i]) &&
         !isTableStart(lines, i) &&
@@ -1656,53 +1678,138 @@
   }
   let pageRatio='9:16'; const pageHeight=()=>pageRatio==='3:4'?1440:pageRatio==='9:15'?1800:1920; const PAGE_SAFETY_PX = 16;
   const layoutDefaults={marginTop:88,marginBottom:220,marginLeft:64,marginRight:64,pageMode:'auto'};
+  const highlightDefaults = {highlightPadding:'0.22', highlightThickness:'96'};
+  const highlightStyleVersion = 2;
   let selectedManualPage=0;
-  const manualParts=()=>$('text').value.split(/\n?<!-- pagebreak -->\n?/);
+  const manualParts = () => window.EditorWorkspace.splitManualPages($('text').value);
   function syncManualPages(){
     $('manualPagePanel').hidden=$('pageMode').value!=='manual';
+    if ($('manualPagePanel').hidden) return;
     const parts=manualParts();selectedManualPage=Math.max(0,Math.min(selectedManualPage,parts.length-1));
     $('pageSelect').replaceChildren(...parts.map((_,i)=>new Option('第 '+(i+1)+' 页',String(i))));
     $('pageSelect').value=String(selectedManualPage);
     if(document.activeElement!==$('pageText'))$('pageText').value=parts[selectedManualPage];
   }
-  function writeManualParts(parts){$('text').value=parts.join('\n<!-- pagebreak -->\n');render();scheduleDraftSave();}
+  function writeManualParts(parts) {
+    window.EditorWorkspace.beforeBodyEdit?.();
+    $('text').value = parts.join('\n<!-- pagebreak -->\n');
+    window.EditorWorkspace.afterBodyEdit?.();
+    render();
+    scheduleDraftSave();
+  }
   function overflows(body, safety = 0) {
     if (body.scrollHeight > body.clientHeight + 1) return true;
-    if (!safety || !body.lastElementChild) return false;
+    if (!body.lastElementChild) return false;
     const bodyRect = body.getBoundingClientRect();
+    const firstRect = body.firstElementChild.getBoundingClientRect();
     const lastRect = body.lastElementChild.getBoundingClientRect();
-    return lastRect.bottom > bodyRect.bottom - safety + 0.5;
+    return firstRect.top < bodyRect.top - 0.5 || lastRect.bottom > bodyRect.bottom - safety + 0.5;
   }
-  function fittingPrefix(body, text) {
-    let low = 1, high = text.length, best = 0;
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      const probe = makeParagraph(text.slice(0, mid));
-      body.appendChild(probe);
-      const fits = !overflows(body, PAGE_SAFETY_PX);
-      probe.remove();
-      if (fits) { best = mid; low = mid + 1; } else high = mid - 1;
+  function cannotExport(body) {
+    return overflows(body) || Array.from(body.querySelectorAll('pre')).some(pre =>
+      pre.scrollHeight > pre.clientHeight + 1 || pre.scrollWidth > pre.clientWidth + 1);
+  }
+  function appendSplitTextBlock(state, block) {
+    if (state.body.children.length) {
+      Object.assign(state, createPage(true));
+      state.body.append(block);
+      if (!overflows(state.body, PAGE_SAFETY_PX)) return;
+      block.remove();
     }
-    const boundary = Math.max(
-      text.lastIndexOf('\n', best),
-      text.lastIndexOf(' ', best),
-      text.lastIndexOf('，', best),
-      text.lastIndexOf('。', best)
-    );
-    return Math.max(1, boundary > best * 0.6 ? boundary + 1 : best);
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let length = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.length) continue;
+      nodes.push({node, start:length});
+      length += node.length;
+    }
+    if (!length) return;
+    const text = block.textContent;
+    const offsets = [0];
+    const segments = typeof Intl.Segmenter === 'function' ?
+      Array.from(new Intl.Segmenter().segment(text), entry => entry.segment) : Array.from(text);
+    for (const segment of segments) offsets.push(offsets.at(-1) + segment.length);
+    const range = document.createRange();
+    const part = (from, to) => {
+      const start = nodes.findLast(entry => entry.start <= offsets[from]);
+      const end = nodes.findLast(entry => entry.start < offsets[to]);
+      range.setStart(start.node, offsets[from] - start.start);
+      range.setEnd(end.node, offsets[to] - end.start);
+      let contents = range.cloneContents();
+      let ancestor = range.commonAncestorContainer;
+      if (ancestor.nodeType === Node.TEXT_NODE) ancestor = ancestor.parentElement;
+      // A range entirely inside a mark does not clone the mark itself.
+      while (ancestor !== block) {
+        const wrapper = ancestor.cloneNode(false);
+        wrapper.append(contents);
+        contents = wrapper;
+        ancestor = ancestor.parentElement;
+      }
+      const pageBlock = block.cloneNode(false);
+      pageBlock.append(contents);
+      return pageBlock;
+    };
+    const last = offsets.length - 1;
+    let from = 0;
+    let lastPageLength = 256;
+    const fitsThrough = to => {
+      const probe = part(from, to);
+      state.body.append(probe);
+      const fits = !overflows(state.body, PAGE_SAFETY_PX);
+      probe.remove();
+      return fits;
+    };
+    while (from < last) {
+      let high = Math.min(last, from + lastPageLength), best = from;
+      while (fitsThrough(high)) {
+        best = high;
+        if (best === last) break;
+        high = Math.min(last, from + 2 * (best - from));
+      }
+      let low = best + 1;
+      if (best < high) high--;
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        if (fitsThrough(mid)) { best = mid; low = mid + 1; }
+        else high = mid - 1;
+      }
+      if (best === from) {
+        state.body.append(part(from, last));
+        return;
+      }
+      let cut = best;
+      if (best < last) {
+        const preferred = block.tagName === 'PRE' ? /\n/u : /[\n ，。]/u;
+        for (let i = best; i > from + (best - from) * 0.6; i--) {
+          if (preferred.test(segments[i-1])) { cut = i; break; }
+        }
+      }
+      state.body.append(part(from, cut));
+      lastPageLength = best - from;
+      from = cut;
+      if (from < last) Object.assign(state, createPage(true));
+    }
   }
-  function appendParagraph(state, text) {
-    let remaining = text;
-    while (remaining) {
-      const paragraph = makeParagraph(remaining);
-      state.body.appendChild(paragraph);
-      if (!overflows(state.body, PAGE_SAFETY_PX)) break;
-      paragraph.remove();
-      if (state.body.children.length) { Object.assign(state, createPage(true)); continue; }
-      const cut = fittingPrefix(state.body, remaining);
-      state.body.appendChild(makeParagraph(remaining.slice(0, cut).trim()));
-      remaining = remaining.slice(cut).trim();
-      if (remaining) Object.assign(state, createPage(true));
+  function appendTableBlock(state, block) {
+    const rows = Array.from(block.tBodies[0]?.rows ?? []);
+    const newTable = () => {
+      const table = block.cloneNode(false);
+      if (block.tHead) table.append(block.tHead.cloneNode(true));
+      state.body.append(table);
+      return table.createTBody();
+    };
+    let segment = newTable();
+    for (const row of rows) {
+      segment.append(row);
+      if (!overflows(state.body, PAGE_SAFETY_PX)) continue;
+      if (state.body.children.length === 1 && segment.rows.length === 1) continue;
+      row.remove();
+      if (!segment.rows.length) segment.closest('table').remove();
+      Object.assign(state, createPage(true));
+      segment = newTable();
+      segment.append(row);
     }
   }
   function appendListBlock(state, block) {
@@ -1738,8 +1845,9 @@
     state.body.appendChild(block);
     if (!overflows(state.body, PAGE_SAFETY_PX)) return;
     block.remove();
-    if (block.tagName === 'P') { appendParagraph(state, block.dataset.source || block.textContent); return; }
+    if (block.tagName === 'P' || block.classList.contains('md-code-block')) { appendSplitTextBlock(state, block); return; }
     if (block.tagName === 'UL' || block.tagName === 'OL') { appendListBlock(state, block); return; }
+    if (block.tagName === 'TABLE') { appendTableBlock(state, block); return; }
     if (state.body.children.length) {
       Object.assign(state, createPage(true));
       state.body.appendChild(block);
@@ -1752,28 +1860,33 @@
       bodyRenderTimer = null;
     }
     document.body.dataset.measuring = 'true';
+    for (const [id, unit] of [['highlightPadding','em'], ['highlightThickness','%']]) {
+      const value = $(id).value + unit;
+      $(id + 'Value').value = value;
+      poster.style.setProperty(id === 'highlightPadding' ? '--highlight-padding' : '--highlight-thickness', value);
+    }
+    poster.style.setProperty('--highlight-color', 'rgba(194, 186, 152, 0.94)');
     for(const side of ['Top','Bottom','Left','Right']){
       const el=$('margin'+side),n=Number(el.value);
       const value=Math.max(Number(el.min),Math.min(Number(el.max),Number.isFinite(n)?n:layoutDefaults['margin'+side]));
       poster.style.setProperty('--margin-'+side.toLowerCase(),value+'px');
     }
     poster.style.setProperty('--page-height',pageHeight()+'px'); poster.innerHTML = '';
-    const blocks = markdownBlocks($('text').value);
-    const hasCover = false;
     if ($('pageMode').value==='manual') {
-      manualParts().forEach(part=>{const state=createPage();markdownBlocks(part).forEach(block=>state.body.appendChild(block));});
-    } else if (blocks.length) {
+      manualParts().forEach(part=>{const state=createPage();markdownBlocks(part).filter(block=>!block.dataset.pageBreak).forEach(block=>state.body.appendChild(block));});
+    } else {
       const state = createPage();
-      blocks.forEach(block => appendBlock(state, block));
-    } else if (!hasCover) createPage();
+      markdownBlocks($('text').value).forEach(block => appendBlock(state, block));
+    }
     $('pageCount').textContent = poster.querySelectorAll('.poster-page').length;
+    showUnavailableArticleImages();
     const vAlign = $('vAlignSeg').querySelector('button.active').dataset.v;
     poster.querySelectorAll('.poster-page').forEach(p => {
       p.classList.toggle('valign-center', vAlign === 'center');
       p.classList.toggle('valign-start', vAlign === 'start');
     });
-    const overflowPages=[...poster.querySelectorAll('.poster-page')].flatMap((p,i)=>overflows(p.querySelector('.body'))?[i+1]:[]);
-    $('pageOverflow').textContent=overflowPages.length?'第 '+overflowPages.join('、')+' 页内容超出：请移到下一页、减小字号或调整页边距，修正后才能导出。':'';
+    const overflowPages=[...poster.querySelectorAll('.poster-page')].flatMap((p,i)=>cannotExport(p.querySelector('.body'))?[i+1]:[]);
+    $('pageOverflow').textContent=overflowPages.length?'第 '+overflowPages.join('、')+' 页内容超出：请拆分内容、减小字号或调整页边距，修正后才能导出。':'';
     syncManualPages();
     applyTextColor();
     fitAllCoverTitles();
@@ -1832,9 +1945,20 @@
   });
   bindSeg('weightSeg', v => { poster.style.setProperty('--fw', v); render(); });
   bindSeg('vAlignSeg', v => render());
+  for (const id of Object.keys(highlightDefaults)) $(id).addEventListener('input', scheduleBodyRender);
   for(const key of Object.keys(layoutDefaults).filter(k=>k!=='pageMode'))$(key).addEventListener('change',()=>{const el=$(key);el.value=Math.max(Number(el.min),Math.min(Number(el.max),Number(el.value)||layoutDefaults[key]));render();scheduleDraftSave();});
   $('compactLayout').onclick=()=>{Object.entries({marginTop:64,marginBottom:160,marginLeft:64,marginRight:64}).forEach(([k,v])=>$(k).value=v);activateSegment('vAlignSeg','start');render();scheduleDraftSave();};
-  $('pageMode').onchange=()=>{if($('pageMode').value==='manual'&&!$('text').value.includes('<!-- pagebreak -->'))$('text').value=$('text').value.replace(/\n(?=# )/g,'\n<!-- pagebreak -->\n');render();scheduleDraftSave();};
+  $('pageMode').onchange = () => {
+    if ($('pageMode').value === 'manual' && manualParts().length === 1) {
+      const pages = window.EditorWorkspace.splitManualPages($('text').value, true);
+      if (pages.length > 1) {
+        writeManualParts(pages);
+        return;
+      }
+    }
+    render();
+    scheduleDraftSave();
+  };
   $('pageSelect').onchange=()=>{selectedManualPage=Number($('pageSelect').value);syncManualPages();};
   $('pageText').oninput=()=>{const parts=manualParts();parts[selectedManualPage]=$('pageText').value;writeManualParts(parts);};
   $('pageAdd').onclick=()=>{const parts=manualParts();parts.splice(++selectedManualPage,0,'');writeManualParts(parts);};
@@ -1888,10 +2012,10 @@
     scheduleDraftSave(true);
   });
 
-  function insertTextAtCursor(textarea, value) {
+  function insertTextAtCursor(textarea, value, preserveSelection = false) {
     window.EditorWorkspace.beforeBodyEdit?.();
     const start = textarea.selectionStart || 0;
-    const end = textarea.selectionEnd || 0;
+    const end = preserveSelection ? start : (textarea.selectionEnd || 0);
     const before = textarea.value.slice(0, start);
     const after = textarea.value.slice(end);
     const needsBeforeBreak = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
@@ -1906,17 +2030,10 @@
     scheduleDraftSave();
   }
 
-  function applyMarkdownAction(action) {
-    window.EditorWorkspace.beforeBodyEdit?.();
-    const textarea = $('text');
-    const start = textarea.selectionStart || 0;
-    const end = textarea.selectionEnd || 0;
-    if (action === 'divider') {
-      insertTextAtCursor(textarea, '---');
-      return;
-    }
-    const edit = window.EditorWorkspace.toggleFormat(textarea.value, start, end, action);
+  function applyBodyEdit(edit) {
     if (!edit) return;
+    const textarea = $('text');
+    window.EditorWorkspace.beforeBodyEdit?.();
     textarea.value = edit.value;
     textarea.setSelectionRange(edit.start, edit.end);
     textarea.focus();
@@ -1925,29 +2042,87 @@
     scheduleDraftSave();
   }
 
+  function addPageBreak() {
+    const textarea = $('text');
+    applyBodyEdit(window.EditorWorkspace.insertPageBreak(textarea.value, textarea.selectionStart));
+  }
+
+  function applyMarkdownAction(action) {
+    const textarea = $('text');
+    const start = textarea.selectionStart || 0;
+    const end = textarea.selectionEnd || 0;
+    if (action === 'divider') {
+      insertTextAtCursor(textarea, '---');
+      return;
+    }
+    applyBodyEdit(window.EditorWorkspace.toggleFormat(textarea.value, start, end, action));
+  }
+
   $('markdownToolbar').addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     applyMarkdownAction(button.dataset.action);
   });
 
-  $('articleImageFile').addEventListener('change', e => {
+  function setArticleImageStatus(message = '') {
+    $('articleImageStatus').textContent = message;
+    $('articleImageStatus').hidden = !message;
+  }
+  function showUnavailableArticleImages() {
+    const broken = Array.from(poster.querySelectorAll('.article-figure.missing'), image => image.dataset.imageId);
+    const count = new Set(broken.filter(id => unavailableArticleImages.has(id))).size;
+    $('articleImageRecovery').textContent = count ? '有 ' + count + ' 张正文图片无法显示。可替换这些图片，正文和排版已保留。' : '';
+    $('articleImageRecovery').hidden = !count;
+    return count;
+  }
+  async function checkedArticleImage(src) {
+    const img = new Image();
+    img.src = src;
+    try { await img.decode(); }
+    catch { throw new Error('无法解码正文图片'); }
+    if (img.naturalWidth * img.naturalHeight > 40000000) throw new Error('图片超过 4000 万像素');
+    return img;
+  }
+  async function inspectArticleImages(images) {
+    unavailableArticleImages.clear();
+    for (const [id, src] of Object.entries(images)) {
+      try { await checkedArticleImage(src); }
+      catch { unavailableArticleImages.add(id); }
+    }
+  }
+  $('articleImageFile').addEventListener('change', async e => {
     const file = e.target.files[0];
     if (!file) return;
+    e.target.value = '';
     if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 32*1024*1024) {
-      setDraftStatus('请选择不超过 32 MB 的 PNG / JPEG / WebP 图片', 'error');
+      setArticleImageStatus('请选择不超过 32 MB 的 PNG / JPEG / WebP 图片。');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = event => {
-      const id = 'img-' + (++articleImageIndex);
-      articleImages[id] = event.target.result;
-      insertTextAtCursor($('text'), '![' + (file.name.replace(/\.[^.]+$/, '') || '图片脚注') + '](' + id + ')');
-      $('articleImageFile').value = '';
+    if (Object.keys(articleImages).length >= 100) {
+      setArticleImageStatus('已达到项目支持的 100 张正文图片上限。');
+      return;
+    }
+    const revision = articleMediaRevision;
+    try {
+      const src = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('正文图片读取失败'));
+        reader.readAsDataURL(file);
+      });
+      await checkedArticleImage(src);
+      if (revision !== articleMediaRevision) return;
+      if (Object.keys(articleImages).length >= 100) throw new Error('已达到 100 张正文图片上限');
+      let id;
+      do { id = 'img-' + (++articleImageIndex); } while (Object.hasOwn(articleImages, id));
+      articleImages[id] = src;
+      const caption = (file.name.replace(/\.[^.]+$/, '') || '图片脚注').replace(/[\\[\]]/g, '\\$&');
+      insertTextAtCursor($('text'), '![' + caption + '](' + id + ')', true);
+      setArticleImageStatus();
       scheduleDraftSave(true);
-    };
-    reader.onerror = () => setDraftStatus('正文图片读取失败', 'error');
-    reader.readAsDataURL(file);
+    } catch (error) {
+      if (revision === articleMediaRevision) setArticleImageStatus(error.message + '，请选择其他图片。');
+    }
   });
 
   // Article cover
@@ -2002,6 +2177,9 @@
   $('bodyFont').addEventListener('change', e => {
     poster.style.setProperty('--body-font', bodyFonts[e.target.value]);
     render();
+  });
+  document.fonts.addEventListener('loadingdone', () => {
+    if (document.body.dataset.measuring !== 'true') scheduleBodyRender();
   });
 
   const DRAFT_KEY = 'ts-studio-body-state-v1';
@@ -2067,7 +2245,8 @@
       align: activeSegmentValue('alignSeg', 'justify'),
       weight: activeSegmentValue('weightSeg', '400'),
       vAlign: activeSegmentValue('vAlignSeg', 'center'), pageRatio,
-      ...Object.fromEntries(Object.keys(layoutDefaults).map(k=>[k,$(k).value])),
+      ...Object.fromEntries([...Object.keys(layoutDefaults), ...Object.keys(highlightDefaults)].map(k=>[k,$(k).value])),
+      highlightStyleVersion,
     };
   }
 
@@ -2158,7 +2337,12 @@
   }
 
   function restoreControlState(state) { pageRatio=['3:4','9:15'].includes(state.pageRatio)?state.pageRatio:'9:16';
-    for(const [k,v] of Object.entries(layoutDefaults))$(k).value=state[k]??v;
+    for (const [key, fallback] of Object.entries(layoutDefaults)) $(key).value = state[key] ?? fallback;
+    const previousPreset = !state.highlightStyleVersion &&
+      Number(state.highlightPadding) === 0.12 && Number(state.highlightThickness) === 86;
+    for (const [key, fallback] of Object.entries(highlightDefaults)) {
+      $(key).value = (previousPreset ? undefined : state[key]) ?? fallback;
+    }
     bodyBackground = state.bodyBackground === 'paper' ? 'paper' : 'dark';
     const valueIds = [
       'text', 'coverTitle', 'archiveNum',
@@ -2244,6 +2428,7 @@
         Object.keys(articleImages).forEach(key => delete articleImages[key]);
         Object.assign(articleImages, media.articleImages || {});
         articleImageIndex = Number(media.articleImageIndex) || 0;
+        await inspectArticleImages(articleImages);
       }
       setDraftStatus(raw || media ? '已恢复本地草稿' : '本地自动保存', raw || media ? 'saved' : '');
     } catch (error) {
@@ -2340,28 +2525,7 @@
   const textureTileCache = {};
   const paraDailyGrainSvg = '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" width="1080" height="1800" viewBox="0 0 1080 1800"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.95" numOctaves="4" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope="0.25" intercept="0"/></feComponentTransfer></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>';
   const paraDailyGrainPreviewUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(paraDailyGrainSvg);
-  let paraDailyGrainCanvas = null;
-  function getParaDailyGrainImage() {
-    if (paraDailyGrainCanvas) return paraDailyGrainCanvas;
-    const width = 1080;
-    const height = 1800;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    const pixels = context.createImageData(width, height);
-    const data = pixels.data;
-    for (let index = 0; index < data.length; index += 4) {
-      const value = 82 + ((Math.random() * 104) | 0);
-      data[index] = value;
-      data[index + 1] = value;
-      data[index + 2] = value;
-      data[index + 3] = 255;
-    }
-    context.putImageData(pixels, 0, 0);
-    paraDailyGrainCanvas = canvas;
-    return paraDailyGrainCanvas;
-  }
+  const paraDailyGrainOpacity = 0.34;
   function seededRandom(seed) {
     let state = seed >>> 0;
     return () => {
@@ -2515,7 +2679,7 @@
     layer.style.backgroundImage = 'url("' + paraDailyGrainPreviewUrl + '")';
     layer.style.backgroundSize = '100% 100%';
     layer.style.backgroundRepeat = 'no-repeat';
-    layer.style.opacity = '0.34';
+    layer.style.opacity = paraDailyGrainOpacity;
     page.dataset.textureMode = 'paradaily';
   }
   function clearGrainLayer(layer, page) {
@@ -2539,21 +2703,10 @@
       page.dataset.textureMode = 'paper';
     } else applyParaDailyGrainLayer(layer, page);
   }
-  function drawPageTexture(ctx, mode, width, height) {
-    if (mode === 'paradaily') {
-      ctx.save();
-      ctx.globalAlpha = 0.28;
-      ctx.drawImage(getParaDailyGrainImage(), 0, 0, width, height);
-      ctx.restore();
-      return;
-    }
-    const asset = getTextureAsset(mode);
-    if (!asset) return;
-    const pattern = ctx.createPattern(asset.canvas, 'repeat');
-    if (!pattern) return;
+  function drawPageGrain(ctx, image, width, height) {
     ctx.save();
-    ctx.fillStyle = pattern;
-    ctx.fillRect(0, 0, width, height);
+    ctx.globalAlpha = paraDailyGrainOpacity;
+    ctx.drawImage(image, 0, 0, width, height);
     ctx.restore();
   }
 
@@ -2776,12 +2929,14 @@
     });
     // Zhen Gold marker strokes sit behind the live text fragments.
     page.querySelectorAll('.body mark.zhen-highlight').forEach(mark => {
-      ctx.fillStyle = 'rgba(194,186,152,0.94)';
+      const style = getComputedStyle(mark);
+      const thickness = parseFloat(style.getPropertyValue('--highlight-thickness')) / 100;
+      ctx.fillStyle = style.getPropertyValue('--highlight-color').trim();
       for (const r of mark.getClientRects()) {
         const x = toX(r.left);
-        const y = toY(r.top + r.height * 0.10);
+        const y = toY(r.top + r.height * (0.5 - thickness / 2));
         const width = r.width / sc;
-        const height = (r.height / sc) * 0.86;
+        const height = (r.height / sc) * thickness;
         ctx.fillRect(x, y, width, height);
       }
     });
@@ -2835,6 +2990,16 @@
       ctx.fillStyle = cs.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
+      const strokeWidth = parent.closest('mark.zhen-highlight') ? parseFloat(cs.webkitTextStrokeWidth) : 0;
+      if (strokeWidth) {
+        ctx.strokeStyle = cs.webkitTextStrokeColor;
+        ctx.lineWidth = strokeWidth;
+        ctx.lineJoin = 'round';
+      }
+      const drawText = (value, x, y) => {
+        if (strokeWidth) ctx.strokeText(value, x, y);
+        ctx.fillText(value, x, y);
+      };
       if ('letterSpacing' in ctx) ctx.letterSpacing = (cs.letterSpacing && cs.letterSpacing !== 'normal') ? cs.letterSpacing : '0px';
       const text = node.textContent;
       const titleExportYOffset = 0;
@@ -2849,7 +3014,7 @@
           range.setEnd(node, nextOffset);
           const rect = range.getBoundingClientRect();
           if (rect.width || rect.height) {
-            ctx.fillText(glyph, toX(rect.left), toY(rect.top + rect.height / 2) + titleExportYOffset);
+            drawText(glyph, toX(rect.left), toY(rect.top + rect.height / 2) + titleExportYOffset);
           }
           offset = nextOffset;
         }
@@ -2876,10 +3041,10 @@
           ctx.save();
           ctx.translate(lineX, lineY);
           ctx.scale(coverTitleScale, 1);
-          ctx.fillText(text.slice(i, j), 0, 0);
+          drawText(text.slice(i, j), 0, 0);
           ctx.restore();
         } else {
-          ctx.fillText(text.slice(i, j), lineX, lineY);
+          drawText(text.slice(i, j), lineX, lineY);
         }
         i = j;
       }
@@ -2912,12 +3077,13 @@
       const articleImageIds = [...page.querySelectorAll('.article-figure img')].map(img => img.dataset.imageId).filter(Boolean);
       const pageBrand = page.dataset.footerBrand || footerBrand;
       const articleBackdropSrc = !page.classList.contains('cover-page') && bodyBackground === 'paper' ? await loadPaperImage() : null;
-      const [bgImg, articleBackdropImg, coverImg, articleImageEntries, footerLogoImg] = await Promise.all([
+      const [bgImg, articleBackdropImg, coverImg, articleImageEntries, footerLogoImg, grain] = await Promise.all([
         getCachedImage(bgDataUrl),
         getCachedImage(articleBackdropSrc),
         getCachedImage(coverDataUrl),
         Promise.all(articleImageIds.map(id => getCachedImage(articleImages[id]).then(img => [id, img]))),
         getCachedImage(window.FooterBrand.resolve(page, pageBrand).src),
+        getCachedImage(paraDailyGrainPreviewUrl),
       ]);
       const articlePageImages = Object.fromEntries(articleImageEntries.filter(([, img]) => img));
       const isCover = page.classList.contains('cover-page');
@@ -2934,7 +3100,7 @@
       ctx.fillRect(0, 0, w, h);
       // Every page uses the exact same ParaDaily base texture.
       if (articleBackdropImg) drawCoverImage(ctx, articleBackdropImg, w, h);
-      else drawPageTexture(ctx, 'paradaily', w, h);
+      else if (grain) drawPageGrain(ctx, grain, w, h);
       if (isCover && coverImg) {
         const pageRect = page.getBoundingClientRect();
         const imageRect = page.querySelector('.cover-image').getBoundingClientRect();
@@ -2947,7 +3113,18 @@
       }
       drawFixedCoverDecorations(ctx, page);
       // 2) Text + inline decorations, painted from the live DOM layout
+      if (!isCover) {
+        const pageRect = page.getBoundingClientRect();
+        const bodyRect = page.querySelector('.body').getBoundingClientRect();
+        const scale = pageRect.width / w || 1;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect((bodyRect.left - pageRect.left) / scale, (bodyRect.top - pageRect.top) / scale,
+          bodyRect.width / scale, bodyRect.height / scale);
+        ctx.clip();
+      }
       drawPageContent(ctx, page, articlePageImages);
+      if (!isCover) ctx.restore();
       const logoOption = footerBrandOptions[pageBrand] || footerBrandOptions.black;
       const logoW = window.FooterBrand.resolve(page, pageBrand).width;
       const logoH = footerLogoImg ? footerLogoImg.naturalHeight * (logoW / footerLogoImg.naturalWidth) : 0;
@@ -3053,10 +3230,10 @@
       activateSegment('textColorSeg', 'auto');
       $('headingColor').value = bodyBackground === 'paper' ? '#222222' : '#F2EFE8';
       render(); scheduleDraftSave();
-    }, render, fitPreview, flush: flushBodyRender, exportPages, insert: insertTextAtCursor, format: applyMarkdownAction});
+    }, render, fitPreview, flush: flushBodyRender, exportPages, addPageBreak, format: applyMarkdownAction});
 
   // A small adapter exposes body-only state, never the retired cover implementation.
-  const bodyKeys = ['bodyBackground','text','archiveNum','bodyFont','bodyFontVersion','fs','lh','ls','pg','customColor','customTextColor','headingColor','textMode','articleLayoutVersion','align','weight','vAlign',...Object.keys(layoutDefaults),'pageRatio'];
+  const bodyKeys = ['bodyBackground','text','archiveNum','bodyFont','bodyFontVersion','fs','lh','ls','pg','customColor','customTextColor','headingColor','textMode','articleLayoutVersion','align','weight','vAlign',...Object.keys(layoutDefaults),...Object.keys(highlightDefaults),'highlightStyleVersion','pageRatio'];
   window.bodyEditor = {
     getProject() {
       const state = collectDraftState();
@@ -3064,23 +3241,25 @@
     },
     async setProject(raw) {
       const valid = window.parent.StudioCore.validateBody(raw);
-      const sources=[...Object.values(valid.images),...valid.brand.library.flatMap(item=>[item.black,item.white].filter(Boolean))];
-      for(const src of sources){const img=new Image();img.src=src;await img.decode();if(img.naturalWidth*img.naturalHeight>40000000)throw Error('图片超过4000万像素');}
+      articleMediaRevision++;
       restoreControlState(valid.state);
       coverDataUrl = null;
       Object.keys(articleImages).forEach(k=>delete articleImages[k]);
       Object.assign(articleImages,valid.images);
       articleImageIndex = valid.imageIndex;
+      await inspectArticleImages(articleImages);
       await window.FooterBrand.setProject(valid.brand);
       window.EditorWorkspace.resetHistory?.();
+      setArticleImageStatus();
       render();
       window.dispatchEvent(new Event('studiochange'));
+      return {unavailableImages:showUnavailableArticleImages()};
     },
     async *exportBlobs(mimeType='image/png') {
-      flushBodyRender();
-      if($('pageOverflow').textContent)throw Error($('pageOverflow').textContent);
       await window.FooterBrand.prepare();
       await document.fonts.ready;
+      render();
+      if($('pageOverflow').textContent)throw Error($('pageOverflow').textContent);
       const pages = [...poster.querySelectorAll('.poster-page:not(.cover-page)')];
       document.body.dataset.measuring = 'true';
       try {

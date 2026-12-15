@@ -13,6 +13,11 @@
     assert(typeof state.text==='string'&&state.text.length<=300000,'正文超过 30 万字符或格式不正确');
     const ranges={fs:[28,80],lh:[1.2,2.6],ls:[-2,12],pg:[10,110]};
     for(const [key,[min,max]] of Object.entries(ranges)){const n=Number(state[key]);assert(Number.isFinite(n)&&n>=min&&n<=max,'正文参数不正确：'+key);state[key]=String(n);}
+    for (const [key,min,max,fallback] of [['highlightPadding',0,0.8,0.22], ['highlightThickness',20,100,96]]) {
+      const n = Number(state[key] ?? fallback);
+      assert(Number.isFinite(n) && n >= min && n <= max, '荧光笔参数不正确：' + key);
+      state[key] = String(n);
+    }
     for(const key of ['customColor','customTextColor','headingColor'])assert(/^#[0-9a-f]{6}$/i.test(state[key]),'颜色格式不正确');
     for(const [key,choices] of Object.entries({bodyBackground:['paper','dark'],align:['left','center','justify'],weight:['300','400','600'],vAlign:['start','center'],textMode:['auto','light','dark','custom']}))assert(choices.includes(String(state[key])),'正文选项不正确：'+key);
     assert(typeof state.bodyFont==='string'&&state.bodyFont.length<60,'字体不正确');
