@@ -1,6 +1,43 @@
 (() => {
   const selectPages = (pages, scope = 'all') => pages.filter(page => scope === 'all' || page.classList.contains('cover-page') === (scope === 'cover'));
-  window.EditorWorkspace = { selectPages, createHistory, toggleFormat, init };
+  const pageBreak = '<!-- pagebreak -->';
+  const isPageBreak = line => line.trim() === pageBreak;
+  const fenceStart = line => line.match(/^(```+|~~~+)\s*([\w-]+)?\s*$/)?.[1];
+  const fenceEnd = (line, fence) => {
+    const closing = line.trimEnd();
+    return closing.length >= fence.length && closing.startsWith(fence) &&
+      [...closing].every(char => char === fence[0]);
+  };
+  window.EditorWorkspace = { selectPages, createHistory, toggleFormat, insertPageBreak,
+    isPageBreak, fenceStart, fenceEnd, splitManualPages, init };
+
+  function insertPageBreak(value, start) {
+    const before = value.slice(0, start), after = value.slice(start);
+    const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+    const suffix = after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
+    const insert = prefix + pageBreak + suffix;
+    return {value:before + insert + after, start:start + insert.length, end:start + insert.length};
+  }
+
+  function splitManualPages(value, splitAtHeadings = false) {
+    const pages = [];
+    let lines = [], fence, hasContent = false;
+    for (const line of value.split('\n')) {
+      if (!fence && (isPageBreak(line) || (splitAtHeadings && hasContent && /^#\s+\S/.test(line)))) {
+        pages.push(lines.join('\n'));
+        lines = [];
+        hasContent = false;
+        if (isPageBreak(line)) continue;
+      }
+      lines.push(line);
+      if (line.trim()) hasContent = true;
+      if (fence) {
+        if (fenceEnd(line, fence)) fence = undefined;
+      } else fence = fenceStart(line);
+    }
+    pages.push(lines.join('\n'));
+    return pages;
+  }
   function toggleFormat(value, start, end, action) {
     const replace = (from, to, text, left = 0, right = text.length) => ({value:value.slice(0, from) + text + value.slice(to), start:from + left, end:from + right});
     const prefixes = {h1:'# ', h2:'## ', quote:'> ', list:'- '};
@@ -17,6 +54,37 @@
     const markers = {bold:'**', underline:'__', highlight:'==', 'small-muted':'^^'};
     const marker = markers[action];
     if (!marker) return null;
+    const lineStart = start === 0 ? 0 : value.lastIndexOf('\n', start - 1) + 1;
+    const includesNewline = value.slice(start, end).includes('\n');
+    const prefixPattern = /^[^\S\n]*(?:#{1,3}|>|[-*+]|\d+[.)])[^\S\n]+/;
+    const prefixLength = prefixPattern.exec(value.slice(lineStart))?.[0].length ?? 0;
+    const startsInPrefix = start - lineStart < prefixLength;
+    if (end > start && (includesNewline || startsInPrefix)) {
+      const lines = value.split('\n');
+      let offset = 0, output = 0, newStart, newEnd, fence;
+      const formatted = lines.map(line => {
+        const limit = offset + line.length;
+        const prefix = prefixPattern.exec(line)?.[0].length ?? 0;
+        const left = Math.max(start - offset, prefix);
+        const right = Math.min(end - offset, line.length);
+        const opening = fence ? undefined : fenceStart(line);
+        const shouldFormat = !fence && !opening && !isPageBreak(line) &&
+          !/^!\[/.test(line) && right > left;
+        const edit = shouldFormat ? toggleFormat(line, left, right, action) : null;
+        if (edit) {
+          newStart ??= output + edit.start;
+          newEnd = output + edit.end;
+        }
+        if (fence) {
+          if (fenceEnd(line, fence)) fence = undefined;
+        } else fence = opening;
+        offset = limit + 1;
+        output += (edit?.value ?? line).length + 1;
+        return edit?.value ?? line;
+      });
+      if (newStart !== undefined) return {value:formatted.join('\n'), start:newStart, end:newEnd};
+      return null;
+    }
     const selected = value.slice(start, end), n = marker.length;
     if (selected.length >= n * 2 && selected.startsWith(marker) && selected.endsWith(marker)) return replace(start,end,selected.slice(n,-n));
     // Find the formatted span containing the selection or caret.
@@ -26,7 +94,8 @@
       if (open < 0) break;
       const close = value.indexOf(marker,open+n);
       if (close < 0) break;
-      if (start >= open+n && end <= close) return replace(open,close+n,value.slice(open+n,close),start-open-n,end-open-n);
+      if (!value.slice(open+n, close).includes('\n') && start >= open+n && end <= close)
+        return replace(open,close+n,value.slice(open+n,close),start-open-n,end-open-n);
       cursor = close+n;
     }
     const text = selected || ({bold:'加粗文字',underline:'下划线文字',highlight:'高亮文字','small-muted':'小灰字'}[action]);
@@ -56,7 +125,7 @@
       redo() { lastKind = ''; return index < states.length - 1 ? {...states[++index]} : null; }
     };
   }
-  function init({ getBodyBackground, setBodyBackground, render, fitPreview, flush, exportPages, insert, format }) {
+  function init({ getBodyBackground, setBodyBackground, render, fitPreview, flush, exportPages, addPageBreak, format }) {
     const $ = id => document.getElementById(id);
     let mode = 'body';
     const controls = document.querySelector('.controls');
@@ -152,8 +221,14 @@
         event.preventDefault(); restoreHistory(event.shiftKey);
       }
     });
+    $('pageText').addEventListener('keydown', event => {
+      if (!event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        restoreHistory(event.shiftKey);
+      }
+    });
    
-    $('insertPageBreak').onclick = () => insert($('text'), '<!-- pagebreak -->');
+    $('insertPageBreak').onclick = addPageBreak;
     toolbar.addEventListener('mousedown', event => { if(event.target.closest('button')) event.preventDefault(); });
     $('text').addEventListener('keydown', event => {
       if ((event.metaKey || event.ctrlKey) && ['b','u'].includes(event.key.toLowerCase())) {

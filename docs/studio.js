@@ -9,10 +9,10 @@
   function setBusy(value){busy=value;$('workspace').inert=value;for(const el of document.querySelectorAll('header button,#name,#ratio,#refresh,#download'))el.disabled=value||!ready;}
   function connectDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open('talent-signal-studio-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('projects');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('请关闭旧工作台后重试'));});}
   function store(mode,operation){return new Promise((resolve,reject)=>{const tx=db.transaction('projects',mode),r=operation(tx.objectStore('projects'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
-  async function autosave(){
+  async function autosave(preserveStatus=false){
     if(!ready||busy||storageBroken)return;
     const project=snapshot(),serialized=JSON.stringify(project);if(serialized===lastSaved){if($('status').textContent.startsWith('有修改'))status('已自动保存到此浏览器');return;}
-    try{await store('readwrite',s=>s.put(project,'current'));lastSaved=serialized;status('已自动保存到此浏览器');}
+    try{await store('readwrite',s=>s.put(project,'current'));lastSaved=serialized;if(!preserveStatus)status('已自动保存到此浏览器');}
     catch(e){storageBroken=true;status('自动保存失败，请点击「保存项目」下载备份',true);}
   }
   function changed(){if(!ready||busy)return;clearTimeout(timer);status('有修改 · 正在保存…');timer=setTimeout(autosave,600);}
@@ -21,7 +21,7 @@
     const valid=C.validateProject(raw);
     $('cover').contentWindow.TalentSignalRenderer.validateProject(valid.cover);
     const old=snapshot();
-    try{await cover.setProject(valid.cover);await body.setProject(valid.body);$('name').value=valid.name;$('ratio').value=valid.coverRatio;body.setRatio(valid.coverRatio);$('cover').contentDocument.getElementById(valid.coverRatio==='3:4'?'crop':valid.coverRatio==='9:15'?'medium':'full').click();}
+    try{await cover.setProject(valid.cover);const result=await body.setProject(valid.body);$('name').value=valid.name;$('ratio').value=valid.coverRatio;body.setRatio(valid.coverRatio);$('cover').contentDocument.getElementById(valid.coverRatio==='3:4'?'crop':valid.coverRatio==='9:15'?'medium':'full').click();return result;}
     catch(e){await cover.setProject(old.cover);await body.setProject(old.body);throw e;}
   }
   function canvasBlob(canvas,mime){return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('封面编码失败')),mime,.96));}
@@ -39,7 +39,7 @@
         const url=URL.createObjectURL(await canvasBlob(canvas,'image/png'));urls.push(url);
         const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');img.src=url;img.alt=entry.name;caption.textContent=entry.name;figure.append(img,caption);$('gallery').append(figure);
       }status('预览已更新 · 封面与正文比例一致');
-    }catch(e){status('预览失败：'+e.message,true);}finally{setBusy(false);changed();}
+    }catch(e){status('预览失败：'+e.message,true);}finally{setBusy(false);}
   }
   function tab(id){
     if(busy)return;
@@ -55,12 +55,22 @@
     if(file.size>150*1024*1024){status('项目超过 150 MB',true);return;}
     if(!confirm('载入项目会替换当前内容。未下载的版本请先保存；是否继续？'))return;
     setBusy(true);
-    try{await applyProject(JSON.parse(await file.text()));status('项目已载入');}
+    let loaded=false;
+    try{
+      const result=await applyProject(JSON.parse(await file.text()));
+      loaded=true;
+      status(result?.unavailableImages ? '已载入正文 · '+result.unavailableImages+' 张图片无法显示，请在正文中替换' : '项目已载入', Boolean(result?.unavailableImages));
+    }
     catch(err){status('未载入：'+err.message+'。当前项目保留。',true);}
-    finally{setBusy(false);changed();}
+    finally{setBusy(false);if(loaded)void autosave(true);}
   };
   $('name').oninput=changed;$('ratio').onchange=()=>{body.setRatio($('ratio').value);$('cover').contentDocument.getElementById($('ratio').value==='3:4'?'crop':$('ratio').value==='9:15'?'medium':'full').click();changed();status('比例已更新 · 请检查分页及封面中央裁切');if($('preview').classList.contains('active'))preview();};
-  $('export').onclick=()=>{$('exportDialog').showModal();};
+  $('export').onclick=()=>{
+    const hasCover=Boolean(cover.getProject().background.src);
+    for(const option of $('scope').options)option.disabled=!hasCover&&option.value!=='body';
+    if(!hasCover)$('scope').value='body';
+    $('exportDialog').showModal();
+  };
   $('scope').onchange=()=>{};
   $('download').onclick=async()=>{if(busy)return;setBusy(true);const dialog=$('exportDialog');dialog.oncancel=e=>e.preventDefault();dialog.querySelectorAll('button,select').forEach(x=>x.disabled=true);
     try{const scope=$('scope').value,mime=$('format').value;
@@ -77,13 +87,14 @@
   (async()=>{
     try{
       [cover,body]=await Promise.all([waitApi($('cover'),'coverEditor'),waitApi($('body'),'bodyEditor')]);
-      try{db=await connectDb();const saved=await store('readonly',s=>s.get('current'));if(saved)await applyProject(saved);}
+      let restored;
+      try{db=await connectDb();const saved=await store('readonly',s=>s.get('current'));if(saved)restored=await applyProject(saved);}
       catch(e){storageBroken=true;status('草稿恢复不可用：'+e.message+'；请用项目文件保存',true);}
       body.setRatio($('ratio').value);$('cover').contentDocument.getElementById($('ratio').value==='3:4'?'crop':$('ratio').value==='9:15'?'medium':'full').click();ready=true;lastSaved=storageBroken?'':JSON.stringify(snapshot());setBusy(false);
-      if(!storageBroken)status('已就绪 · 自动保存在此浏览器');
+      if(!storageBroken)status(restored?.unavailableImages ? '正文草稿已恢复 · '+restored.unavailableImages+' 张图片无法显示' : '已就绪 · 自动保存在此浏览器', Boolean(restored?.unavailableImages));
       for(const id of ['cover','body']){$(id).contentWindow.addEventListener('studiochange',changed);$(id).contentDocument.addEventListener('keydown',shortcut);}
       // Catch programmatic changes / undo as well as UI events, without modifying the cover engine.
-      setInterval(autosave,2500);
+      setInterval(()=>autosave($('status').classList.contains('error')),2500);
       window.studio={getProject:snapshot,applyProject:async raw=>{if(busy)throw Error('正在处理');setBusy(true);try{await applyProject(raw);}finally{setBusy(false);changed();}},exportEntries:entries,ready:true};
     }catch(e){status('加载失败：'+e.message,true);}
   })();
